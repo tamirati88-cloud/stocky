@@ -105,7 +105,7 @@ input{width:100%;font:inherit;padding:8px;border-radius:8px;border:1px solid var
 </form></dialog>
 <script>
 "use strict";
-const VER="v19";
+const VER="v20";
 const LS = {get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch(e){return d}},
             set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 const cfg = Object.assign({owner:"tamirati88-cloud",il:"StockIL",us:"stockyAlerts",token:"",akey:""}, LS.get("cfg",{}));
@@ -455,7 +455,8 @@ async function load(m, force){
 }
 function applyLive(d){
   const q=d&&d.lq&&d.lq.quotes; if(!q||!d.dash||!d.dash.tickers) return;
-  d.dash.tickers.forEach(t=>{ const r=q[t.ticker]; if(!r||t.proxied||t.base!==t.ticker||!t.levels||!(r.p>0)||r.ts.slice(0,10)<=t.date) return;
+  const us=String(d.dash.updated||"").trim(), du=us?Date.parse(us.replace(" ","T")+(/(Z|[+-]\d\d:?\d\d)$/.test(us)?"":"Z")):0;   // זמן הנתונים היומיים (UTC)
+  d.dash.tickers.forEach(t=>{ const r=q[t.ticker]; if(!r||t.proxied||t.base!==t.ticker||!t.levels||!(r.p>0)||!(Date.parse(r.ts)>du)) return;
     const L=t.levels, sg=Math.log(L.upper/L.mid)/1.5; if(!(sg>0)) return;
     t.price=r.p; t.live=r.ts; t.z=Object.assign({},t.z,{"252":Math.log(r.p/L.mid)/sg}); t.dist_lower=r.p/L.lower-1; t.dist_upper=L.upper/r.p-1; });
 }
