@@ -105,7 +105,7 @@ input{width:100%;font:inherit;padding:8px;border-radius:8px;border:1px solid var
 </form></dialog>
 <script>
 "use strict";
-const VER="v20";
+const VER="v21";
 const LS = {get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch(e){return d}},
             set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 const cfg = Object.assign({owner:"tamirati88-cloud",il:"StockIL",us:"stockyAlerts",token:"",akey:""}, LS.get("cfg",{}));
@@ -465,7 +465,7 @@ function fmt(x,u){ if(x==null) return "–"; if(u==="agorot") return (x*100).toL
   return (u==="usd"?"$":"")+x.toLocaleString("en",{minimumFractionDigits:2,maximumFractionDigits:2})+(u==="ils"?"₪":""); }
 const pct = x => x==null?"–":(x>=0?"+":"")+(x*100).toFixed(1)+"%";
 const sgn = x => x==null?"":x>=0?"up":"dn";
-const KIND = {action:["איתות פעיל","bad"],near_buy:["קרובה לקו התחתון","ok"],near_sell:["קרובה לעליון","warn"],at_upper:["על הקו העליון","warn"]};
+const KIND = {action:["איתות פעיל","bad"],near_buy:["קרובה לקו התחתון","ok"],near_sell:["קרובה לעליון","warn"],at_upper:["על הקו העליון","warn"],at_mid:["הגיעה לקו האמצעי",""]};
 const POS = {below:["מתחת לקו התחתון","ok"],near_lo:["קרוב לקו התחתון","ok"],above:["מעל הקו העליון","bad"],near_up:["קרוב לקו העליון","warn"],mid:["בין הקווים",""]};
 const PEND = {entry:"כניסה",add:"הוספה",mid:"קנייה בחזרה לאמצע",sell:"מכירת חצי"};
 
@@ -501,6 +501,7 @@ const ofil={};
 const TR={pos:["📈","חיובית"],side:["➖","צדדית"],neg:["📉","שלילית"]};
 const trendOf=t=>{ const v=t.slopes&&t.slopes["252"]; return v==null?"side":v>0.05?"pos":v<-0.05?"neg":"side"; };
 const isSell=t=>t.kind==="near_sell"||t.kind==="at_upper"||(t.pending.length>0&&t.pending[0]==="sell");
+const isMid=t=>t.kind==="at_mid"&&!t.pending.length;
 const isBuy=t=>t.kind==="near_buy"||t.pending.some(k=>k==="entry"||k==="add"||k==="mid")||t.flags.some(f=>f[0]==="below");
 function rubric(items,sideF,rows,vk){
   const f=ofil[vk]||"", cnt={}; items.forEach(t=>{ const k=sideF(t)+"|"+trendOf(t); cnt[k]=(cnt[k]||0)+1; });
@@ -581,18 +582,21 @@ function oppView(m,d){
   ((d.dash&&d.dash.tickers)||[]).forEach(t=>{ if(t.kind||t.pending.length) map[t.ticker]=t; else delete map[t.ticker]; });
   const all=Object.values(map);
   const sellSide=isSell;
-  const sb=t=>t.s_buy||0, ss=t=>t.s_sell||0;
-  const buy=all.filter(t=>!sellSide(t)).sort((a,b)=>(b.pending.length-a.pending.length)||(sb(b)-sb(a)));
+  const sb=t=>t.s_buy||0, ss=t=>t.s_sell||0, az=t=>Math.abs((t.z&&t.z["252"])==null?9:t.z["252"]);
+  const midl=all.filter(isMid).sort((a,b)=>az(a)-az(b));
+  const ml=t=>`מרחק מהקו האמצעי: <bdi>${pct(t.price/t.levels.mid-1)}</bdi> · עד הקו העליון: <bdi>${pct(t.dist_upper)}</bdi>`;
+  const buy=all.filter(t=>!sellSide(t)&&!isMid(t)).sort((a,b)=>(b.pending.length-a.pending.length)||(sb(b)-sb(a)));
   const sell=all.filter(sellSide).sort((a,b)=>(b.pending.length-a.pending.length)||(ss(b)-ss(a)));
   const bl=t=>(t.pending.length?"חצתה את הקו ואושר איתות · ":"")+`מעל הקו התחתון: <bdi>${pct(t.dist_lower)}</bdi> · חוזק ${Math.round(sb(t))}`;
   const sl=t=>(t.pending.length?"חצתה את הקו ואושר איתות · ":"")+`עד הקו העליון: <bdi>${pct(t.dist_upper)}</bdi> · חוזק ${Math.round(ss(t))}`;
   const info=d.op?`נסרקו ${d.op.scanned} ניירות · סריקה מ-${esc((d.op.updated||"").slice(0,10))}`:"אין עדיין סריקה שבועית. מוצגים ניירות מהבדיקה היומית";
-  const vk="op"+m, f=ofil[vk]||"", rb=rubric(all,t=>sellSide(t)?"sell":"buy",[["buy","🟢 קרובות לכניסה (קו תחתון)"],["sell","🔴 קרובות ליציאה (קו עליון)"]],vk);
-  if(f){ const [fs,ft]=f.split("|"), arr=(fs==="sell"?sell:buy).filter(t=>trendOf(t)===ft), lf=fs==="sell"?sl:bl;
-    return `<div class="mut" style="margin:2px 4px 8px">${info}</div>`+rb+`<div class="mut" style="margin:14px 4px 8px">${fs==="sell"?"🔴 יציאה":"🟢 כניסה"} · מגמה ${TR[ft][1]} · ${arr.length}</div>`+(arr.length?arr.map(t=>item(t,u,null,newsFor(d,t.ticker),false,lf(t))).join(""):'<div class="msg">אין כרגע</div>'); }
+  const vk="op"+m, f=ofil[vk]||"", rb=rubric(all,t=>sellSide(t)?"sell":isMid(t)?"mid":"buy",[["buy","🟢 קרובות לכניסה (קו תחתון)"],["sell","🔴 קרובות ליציאה (קו עליון)"],["mid","⚪ הגיעו לקו האמצעי"]],vk);
+  if(f){ const [fs,ft]=f.split("|"), arr=(fs==="sell"?sell:fs==="mid"?midl:buy).filter(t=>trendOf(t)===ft), lf=fs==="sell"?sl:fs==="mid"?ml:bl;
+    return `<div class="mut" style="margin:2px 4px 8px">${info}</div>`+rb+`<div class="mut" style="margin:14px 4px 8px">${fs==="sell"?"🔴 יציאה":fs==="mid"?"⚪ קו אמצעי":"🟢 כניסה"} · מגמה ${TR[ft][1]} · ${arr.length}</div>`+(arr.length?arr.map(t=>item(t,u,null,newsFor(d,t.ticker),false,lf(t))).join(""):'<div class="msg">אין כרגע</div>'); }
   return `<div class="mut" style="margin:2px 4px 8px">${info}</div>`+rb+
     `<div class="mut" style="margin:14px 4px 8px">🟢 קרובות לכניסה (קו תחתון) · ${buy.length}</div>`+(buy.length?buy.map(t=>item(t,u,null,newsFor(d,t.ticker),false,bl(t))).join(""):'<div class="msg">אין כרגע</div>')+
     `<div class="mut" style="margin:14px 4px 8px">🔴 קרובות ליציאה (קו עליון) · ${sell.length}</div>`+(sell.length?sell.map(t=>item(t,u,null,newsFor(d,t.ticker),false,sl(t))).join(""):'<div class="msg">אין כרגע</div>')+
+    `<div class="mut" style="margin:14px 4px 8px">⚪ הגיעו לקו האמצעי · ${midl.length}</div><div class="note" style="margin:0 4px 8px">למי שמכר חצי בקו העליון: אזור קנייה חוזרת של רבע מנה. למי שבפנים: אין איתות, רק מעקב.</div>`+(midl.length?midl.slice(0,40).map(t=>item(t,u,null,newsFor(d,t.ticker),false,ml(t))).join("")+(midl.length>40?`<div class="mut" style="margin:6px 4px">מוצגות 40 הקרובות ביותר לקו האמצעי מתוך ${midl.length}</div>`:""):'<div class="msg">אין כרגע</div>')+
     '<div class="note">הרשימה מבוססת על הסריקה השבועית והבדיקה היומית. אין זו המלצה לקנות או למכור.</div>';
 }
 const ltr=t=>esc(t).replace(/(z=[+\-−]?\d+(?:\.\d+)?|[+\-−]\d+(?:\.\d+)?%)/g,"<bdi>$1</bdi>");
