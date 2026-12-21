@@ -122,7 +122,7 @@ input{width:100%;font:inherit;padding:8px;border-radius:8px;border:1px solid var
 </form></dialog>
 <script>
 "use strict";
-const VER="v27";
+const VER="v28";
 const LS = {get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch(e){return d}},
             set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 const cfg = Object.assign({owner:"tamirati88-cloud",il:"StockIL",us:"stockyAlerts",token:"",akey:""}, LS.get("cfg",{}));
@@ -361,17 +361,17 @@ const trig=(o,p)=>((o.side==="buy")===((o.type||"limit")==="limit"))?p<=o.price:
 const TYPE_HINT={"buy|limit":"קנייה בלימיט: תתבצע כשהמחיר ירד עד המחיר שהזנת או מתחתיו.","sell|limit":"מכירה בלימיט: תתבצע כשהמחיר יעלה עד המחיר שהזנת או מעליו.","sell|stop":"מכירה בסטופ: תופעל כשהמחיר ירד עד המחיר שהזנת, כהגנה מפני הפסד.","buy|stop":"קנייה בסטופ: תופעל כשהמחיר יעלה עד המחיר שהזנת, כקנייה בפריצה."};
 function priceOf(d,t){
   const pool=[...((d.dash&&d.dash.tickers)||[]),...Object.values((d.wd&&d.wd.items)||{}),...((d.op&&d.op.items)||[])];
-  const x=pool.find(a=>a.ticker===t); return x?{p:x.price,date:x.date,name:x.name}:null;
+  const x=pool.find(a=>a.ticker===t); return x?{p:x.price,date:x.live?String(x.live).slice(0,10):x.date,name:x.name}:null;
 }
 const ordUnit = m => pfUnit(m)==="usd"?"usd":(data[m]&&data[m].op&&data[m].op.unit)||pfUnit(m);
 function ordRow(o,u,d,compact){
   const pr=priceOf(d,o.ticker), dist=pr?o.price/pr.p-1:null;
   const crossed=pr&&trig(o,pr.p), near=dist!=null&&!crossed&&Math.abs(dist)<=0.02;
-  const chip=crossed?'<span class="chip bad" style="white-space:normal">${(o.type||"limit")==="stop"?"הגיע למחיר הסטופ":"הגיע לפקודה"}. אם היא לא ${(o.type||"limit")==="stop"?"הופעלה":"בוצעה"}, ייתכן שהצד או הסוג הוזנו הפוך</span>':near?'<span class="chip warn">קרובה</span>':"";
+  const chip=near?'<span class="chip warn">קרובה</span>':"";
   const hitSt=d.stt&&d.stt.orders&&d.stt.orders[o.id], hit=!o.ack&&(crossed||hitSt);
   const conf=`<div style="margin-top:8px;padding:8px;border:1px solid var(--line);border-radius:10px"><div style="margin-bottom:6px">⚡ המחיר פגש את הפקודה${hitSt&&hitSt.ts?" ("+esc(String(hitSt.ts).slice(0,10))+")":""}. האם היא בוצעה?</div><div class="row"><button class="on" data-ofill="${esc(o.id)}">✓ כן, רשום בתיק</button><button data-ono="${esc(o.id)}">✗ לא בוצעה</button></div></div>`;
   const cur=pr?`${fmt(pr.p,u)} <span class="mut">(${esc((pr.date||"").slice(5))})</span>`:"אין מחיר עדכני";
-  return `<div class="ordr${compact?"":" card"}"><div class="top"><span class="nm">${compact?"":esc((pr&&pr.name)||o.ticker)+" "}<span class="chip ${o.side==="buy"?"ok":"bad"}">${o.side==="buy"?"קנייה":"מכירה"}</span> <span class="chip">${(o.type||"limit")==="stop"?"סטופ":"לימיט"}</span> ${chip}</span><span>${crossed?`<button data-oflip="${esc(o.id)}" style="width:auto;padding:2px 10px">הפוך ל${o.side==="buy"?"מכירה":"קנייה"}</button> <button data-otype="${esc(o.id)}" style="width:auto;padding:2px 10px">הפוך ל${(o.type||"limit")==="stop"?"לימיט":"סטופ"}</button> `:""}<button class="rm" data-odel="${esc(o.id)}" style="width:auto;padding:2px 10px">מחק</button></span></div>
+  return `<div class="ordr${compact?"":" card"}"><div class="top"><span class="nm">${compact?"":esc((pr&&pr.name)||o.ticker)+" "}<span class="chip ${o.side==="buy"?"ok":"bad"}">${o.side==="buy"?"קנייה":"מכירה"}</span> <span class="chip">${(o.type||"limit")==="stop"?"סטופ":"לימיט"}</span> ${chip}</span><span><button class="rm" data-odel="${esc(o.id)}" style="width:auto;padding:2px 10px">מחק</button></span></div>
    <div class="top mut"><span>פקודה ב-<bdi>${fmt(o.price,u)}</bdi>${o.qty?` · ${o.qty} יח׳`:""}</span><span>עכשיו ${cur}</span></div>
    <div class="top"><span class="mut">מרחק מהפקודה</span><b class="${dist==null?"":dist>=0?"up":"dn"}"><bdi>${dist==null?"–":pct(dist)}</bdi></b></div>${hit?conf:""}</div>`;
 }
@@ -584,7 +584,14 @@ function applyHeld(d,pfj){   // התיק עצמו (portfolio.json) הוא המק
 function applyLive(d){
   const q=d&&d.lq&&d.lq.quotes; if(!q||!d.dash||!d.dash.tickers) return;
   const us=String(d.dash.updated||"").trim(), du=us?Date.parse(us.replace(" ","T")+(/(Z|[+-]\d\d:?\d\d)$/.test(us)?"":"Z")):0;   // זמן הנתונים היומיים (UTC)
-  d.dash.tickers.forEach(t=>{ const r=q[t.ticker]; if(!r||t.proxied||t.base!==t.ticker||!t.levels||!(r.p>0)||!(Date.parse(r.ts)>du)) return;
+  d.dash.tickers.forEach(t=>{
+    if(t.idx){   // תעודה ממונפת: מחיר התעודה חי, והניתוח (z, מרחק מהקווים) מחושב לפי המדד
+      const qp=q[t.ticker], qi=q[t.idx.ticker], L=t.idx.levels, sg=Math.log(L.upper/L.mid)/1.5;
+      if(qp&&qp.p>0&&Date.parse(qp.ts)>du){ t.price=qp.p; t.live=qp.ts; }
+      if(qi&&qi.p>0&&Date.parse(qi.ts)>du&&sg>0){ t.idx.price=qi.p; t.idx.live=qi.ts; t.live=t.live||qi.ts;
+        t.z=Object.assign({},t.z,{"252":Math.log(qi.p/L.mid)/sg}); t.dist_lower=qi.p/L.lower-1; t.dist_upper=L.upper/qi.p-1; }
+      return; }
+    const r=q[t.ticker]; if(!r||t.proxied||t.base!==t.ticker||!t.levels||!(r.p>0)||!(Date.parse(r.ts)>du)) return;
     const L=t.levels, sg=Math.log(L.upper/L.mid)/1.5; if(!(sg>0)) return;
     t.price=r.p; t.live=r.ts; t.z=Object.assign({},t.z,{"252":Math.log(r.p/L.mid)/sg}); t.dist_lower=r.p/L.lower-1; t.dist_upper=L.upper/r.p-1; });
 }
