@@ -122,7 +122,7 @@ input{width:100%;font:inherit;padding:8px;border-radius:8px;border:1px solid var
 </form></dialog>
 <script>
 "use strict";
-const VER="v24";
+const VER="v25";
 const LS = {get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch(e){return d}},
             set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 const cfg = Object.assign({owner:"tamirati88-cloud",il:"StockIL",us:"stockyAlerts",token:"",akey:""}, LS.get("cfg",{}));
@@ -184,11 +184,12 @@ async function putJson(m, file, obj, sha, msg){
 // אותה לוגיקה כמו apply_trade בבוט: ממוצע משוקלל בקנייה, ירידה בכמות במכירה, מחיקה כשהכמות מגיעה לאפס
 function applyTrade(pf, log, tr){
   const pos = pf.positions||(pf.positions=[]), cur = pos.find(p=>p.ticker===tr.ticker), prev = cur?JSON.parse(JSON.stringify(cur)):null;
-  const ts = new Date().toISOString().slice(0,19), ex = {date:tr.date||ts.slice(0,10)}; if(tr.fee>0) ex.fee=tr.fee;
+  const ts = new Date().toISOString().slice(0,19), nlog = log.length, ex = {date:tr.date||ts.slice(0,10)}; if(tr.fee>0) ex.fee=tr.fee;
   if(tr.side==="buy"){
     if(cur){ const nq=cur.qty+tr.qty; cur.avg=Math.round((cur.qty*cur.avg+tr.qty*tr.price)/nq*1e4)/1e4; cur.qty=Math.round(nq*1e6)/1e6; }
     else pos.push({ticker:tr.ticker,qty:tr.qty,avg:tr.price});
     log.push(Object.assign({ts},ex,{side:"buy",ticker:tr.ticker,qty:tr.qty,price:tr.price,realized:0,prev}));
+    if(tr.ckey){ pf[tr.ckey]=Math.round(((pf[tr.ckey]||0)-(tr.qty*tr.price+(tr.fee||0)))*100)/100; log[log.length-1].cash_adj=true; }
     return "";
   }
   if(!cur) throw new Error("אין פוזיציה ב-"+tr.ticker+" בתיק, אי אפשר לרשום מכירה");
@@ -197,6 +198,7 @@ function applyTrade(pf, log, tr){
   const realized = Math.round(q*(tr.price-cur.avg)*100)/100, left = Math.round((cur.qty-q)*1e6)/1e6;
   if(left<=1e-9) pf.positions = pos.filter(p=>p.ticker!==tr.ticker); else cur.qty = left;
   log.push(Object.assign({ts},ex,{side:"sell",ticker:tr.ticker,qty:q,price:tr.price,realized,prev}));
+  if(tr.ckey){ pf[tr.ckey]=Math.round(((pf[tr.ckey]||0)+(q*tr.price-(tr.fee||0)))*100)/100; log[log.length-1].cash_adj=true; }
   return "";
 }
 async function saveLogOnly(m, tr){
@@ -223,6 +225,7 @@ async function saveTrade(m, tr, undo){
       const e = log.pop();
       if(e.log_only){ const r0 = await putJson(m,"trades_log.json",log,L.sha,"undo log-only trade (dashboard)"); if(r0.status===409||r0.status===422) continue; if(!r0.ok) throw new Error(permMsg(r0)); return null; }
       pf.positions = (pf.positions||[]).filter(p=>p.ticker!==e.ticker); if(e.prev) pf.positions.push(e.prev);
+      if(e.cash_adj){ const k=cashKey(m), g=e.qty*e.price, f=e.fee||0; pf[k]=Math.round(((pf[k]||0)+(e.side==="buy"?g+f:-(g-f)))*100)/100; }
     } else applyTrade(pf, log, tr);
     const r = await putJson(m,"portfolio.json",pf,P.sha,undo?"undo last trade (dashboard)":`${tr.side} ${tr.ticker} (dashboard)`);
     if(r.status===409||r.status===422) continue;
@@ -234,7 +237,7 @@ async function saveTrade(m, tr, undo){
   throw new Error("התיק השתנה במקביל. נסה שוב");
 }
 function patchHeld(m, pf){
-  const d=data[m]; if(!d||!d.dash) return; const pos={}; (pf.positions||[]).forEach(p=>pos[p.ticker]=p);
+  const d=data[m]; if(d&&pf[cashKey(m)]!=null) d.cash=pf[cashKey(m)]; if(!d||!d.dash) return; const pos={}; (pf.positions||[]).forEach(p=>pos[p.ticker]=p);
   d.dash.tickers.forEach(t=>{ t.held = pos[t.ticker]?{qty:pos[t.ticker].qty,avg:pos[t.ticker].avg}:null; }); LS.set("d_"+m,d);
 }
 async function afterTrade(m, pf, text){
@@ -267,7 +270,7 @@ $("#tfrm").onsubmit=async ev=>{
   if(!/^[A-Z0-9.\-^]{1,14}$/.test(t)) return msg.textContent="סימול לא תקין";
   if(!all&&!(q>0)) return msg.textContent="יש להזין כמות";
   if(!(pIn>0)) return msg.textContent="יש להזין מחיר";
-  const price = u==="agorot"?pIn/100:pIn, tr={side:tside,ticker:t,qty:all?0:q,price,all,date:dt,fee:num("#t_f"),logOnly:lo,entry:uu(num("#t_e")),entryDate:$("#t_ed").value||""};
+  const price = u==="agorot"?pIn/100:pIn, tr={side:tside,ticker:t,qty:all?0:q,price,all,ckey:cashKey(m),date:dt,fee:num("#t_f"),logOnly:lo,entry:uu(num("#t_e")),entryDate:$("#t_ed").value||""};
   $("#t_ok").disabled=true; msg.textContent="שומר…";
   try{ const pf=await saveTrade(m,tr,false); $("#tdlg").close(); await afterTrade(m,pf,(tside==="buy"?"🟢 קנייה נרשמה: ":"🔴 מכירה נרשמה: ")+t+(dt!==todayIso()?" ("+dt+")":"")+(lo?" (ביומן בלבד)":"")+"."); load(m,true).then(()=>{}); }
   catch(e){ msg.textContent=e.message; }
@@ -809,7 +812,9 @@ function render(){
     (tmsg[cur]?`<div class="mut" style="margin-top:8px">${esc(tmsg[cur])}</div>`:"")+
     (tl.length?`<div class="mut" style="margin-top:10px">עסקאות אחרונות</div>`+tl.map(e=>`<div class="top mut"><span>${e.side==="buy"?"🟢 קנייה":"🔴 מכירה"} ${esc(e.ticker)} · ${e.qty}</span><span><bdi>${fmt(pm(e.price),u)}</bdi> · ${esc((e.date||e.ts||"").slice(5,10))}</span></div>`).join(""):"")+`</div>`;
   const tbar2=tbar+cashCard(cur,d);
-  const held=T.filter(t=>t.held), val=held.reduce((s,t)=>s+t.held.qty*t.price,0), cost=held.reduce((s,t)=>s+t.held.qty*t.held.avg,0);
+  const um=u==="agorot"?"ils":u, held=T.filter(t=>t.held), val=held.reduce((s,t)=>s+t.held.qty*t.price,0), cost=held.reduce((s,t)=>s+t.held.qty*t.held.avg,0);
+  const cl=Array.isArray(d.cl)?d.cl:[], hasCash=d.cash!=null&&(d.cash!==0||cl.length), eq=val+(d.cash||0), dep=cl.reduce((a,e)=>a+(e.type==="withdraw"?-1:1)*((cur==="us"?e.usd:e.ils)||0),0), tp=eq-dep;
+  const totCard=hasCash?`<div class="card sum"><div class="mut">מזומן<b class="${sgn(d.cash)}">${fmt(d.cash,um)}</b></div><div class="mut">שווי תיק כולל<b>${fmt(eq,um)}</b></div>`+(cl.length&&dep>0?`<div class="mut">רווח כולל מול הפקדות<b class="${sgn(tp)}">${tp>=0?"+":""}${fmt(tp,um)} · ${pct(tp/dep)}</b></div>`:`<div class="mut">רווח כולל<b>הזן הפקדות</b></div>`)+`</div>`:"";
   const al={};
   Object.entries((d.stt&&d.stt.alerts)||{}).forEach(([k,v])=>{const [dy,tk,kd]=k.split("|"); if(!v.resolved){(al[tk]=al[tk]||[]).push(`${{lower:"חצה תחתון",upper:"חצה עליון",mid:"חצה אמצעי"}[kd]} ${v.time}`)}});
   const rank=t=>(t.pending.length?0:t.flags.length?1:t.kind?2:3);
@@ -819,7 +824,7 @@ function render(){
   const rbp=held.length?rubric(held,sideP,[["buy","🟢 בקו התחתון או קרובות אליו"],["sell","🔴 בקו העליון או קרובות אליו"],["mid","⚪ בין הקווים"],["est","🟠 מחיר מוערך לפי מדד (סיווג לא אמין)"]],fk):"";
   const shown=fv?sorted.filter(t=>sideP(t)+"|"+trendOf(t)===fv):sorted;
   main.innerHTML = warn+subs+
-   tbar2+(held.length?`<div class="card sum"><div class="mut">שווי<b>${fmt(val,u==="agorot"?"ils":u)}</b></div><div class="mut">עלות<b>${fmt(cost,u==="agorot"?"ils":u)}</b></div><div class="mut">רווח<b class="${sgn(val/cost-1)}">${pct(val/cost-1)}</b></div></div>`:"")+
+   tbar2+(held.length?`<div class="card sum"><div class="mut">שווי ניירות<b>${fmt(val,um)}</b></div><div class="mut">עלות<b>${fmt(cost,um)}</b></div><div class="mut">רווח על ניירות<b class="${sgn(val/cost-1)}">${pct(val/cost-1)}</b></div></div>`+totCard:"")+
    rbp+(sorted.length?`<div class="mut" style="margin:14px 4px 8px">${fv?"מסונן":"אחזקות"} (${shown.length})</div>`+shown.map(t=>item(t,u,al[t.ticker],newsFor(d,t.ticker))).join(""):"")+
    (rest.length&&!fv?`<div class="mut" style="margin:14px 4px 8px">ברשימת מעקב: קרובות לקו או עם איתות</div>`+rest.map(t=>item(t,u,al[t.ticker],newsFor(d,t.ticker))).join(""):"")+
    `<div class="note">הנתונים נטענים מהריפואים שלך ומתעדכנים אחרי הסגירה; התראות תוך-יומיות מופיעות עם ⚡.${held.some(t=>t.proxied)?" ערכים עם 'הערכה לפי מדד' אינם מחיר אמיתי.":""}</div>`;
