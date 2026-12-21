@@ -122,7 +122,7 @@ input{width:100%;font:inherit;padding:8px;border-radius:8px;border:1px solid var
 </form></dialog>
 <script>
 "use strict";
-const VER="v25";
+const VER="v26";
 const LS = {get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch(e){return d}},
             set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 const cfg = Object.assign({owner:"tamirati88-cloud",il:"StockIL",us:"stockyAlerts",token:"",akey:""}, LS.get("cfg",{}));
@@ -637,15 +637,20 @@ function item(t,u,intr,extra,open,line){
   if(t.live) chips.push(`<span class="chip ok">⚡ מחיר חי ${hhmm(t.live)}</span>`);
   (intr||[]).forEach(a=>chips.push(`<span class="chip warn">⚡ ${a}</span>`));
   const h=t.held, pl=h?t.price/h.avg-1:null;
-  const z=t.z["252"];
+  const z=t.z["252"], X=t.idx, iu=u==="usd"?"usd":"pts", S=X&&X.series;
+  const idxBlock=X?`<div class="mut" style="margin:2px 0 6px">📈 הניתוח לפי המדד עצמו: <b>${esc(X.ticker)}</b> · מחיר <bdi>${fmt(X.price,iu)}</bdi> · מינוף ×${X.lev}. נקודות הכניסה והיציאה נקבעות לפי המדד, לא לפי התעודה.</div><canvas></canvas><div class="mut" style="margin:2px 0 8px;font-size:12px;display:flex;flex-wrap:wrap;gap:2px 14px"><bdi style="white-space:nowrap">פירסון r ${t.r==null?"–":t.r.toFixed(2)}</bdi><bdi style="white-space:nowrap">סטיית תקן (לוג) ${(Math.log(S.up[S.up.length-1]/S.mid[S.mid.length-1])/1.5).toFixed(3)}</bdi><bdi style="white-space:nowrap">תשואה שנתית ${t.slopes["252"]==null?"–":pct(t.slopes["252"])}</bdi></div>`:"";
   return `<div class="card item${open?" open":""}" data-t="${esc(t.ticker)}"><div class="top"><span class="nm">${esc(t.name||t.ticker)}${u==="usd"&&t.name&&t.name!==t.ticker?` <bdi class="mut">${esc(t.ticker)}</bdi>`:""}</span><span>${fmt(t.price,u)}</span></div>
    <div class="top mut"><span>${h?`${h.qty} יח׳ · ממוצע ${fmt(h.avg,u)}`:(t.plain?esc(t.sub||""):"ברשימת מעקב")}</span><span class="${sgn(pl)}">${h?pct(pl):""}</span></div>
    <div>${chips.join("")}</div>${line?`<div class="mut">${line}</div>`:""}
-   <div class="det">${t.series?'<canvas></canvas><div class="mut" style="margin:2px 0 8px;font-size:12px;display:flex;flex-wrap:wrap;gap:2px 14px"><bdi style="white-space:nowrap">תקופה '+t.series.p.length+'</bdi><bdi style="white-space:nowrap">פירסון r '+(t.r==null?"–":t.r.toFixed(2))+'</bdi><bdi style="white-space:nowrap">סטיית תקן (לוג) '+(Math.log(t.series.up[t.series.up.length-1]/t.series.mid[t.series.mid.length-1])/1.5).toFixed(3)+'</bdi><bdi style="white-space:nowrap">תשואה שנתית '+(t.slopes["252"]==null?"–":pct(t.slopes["252"]))+'</bdi></div>':'<div class="mut">אין גרף: הערוץ מחושב על נכס אחר.</div>'}
+   <div class="det">${X?idxBlock:t.series?'<canvas></canvas><div class="mut" style="margin:2px 0 8px;font-size:12px;display:flex;flex-wrap:wrap;gap:2px 14px"><bdi style="white-space:nowrap">תקופה '+t.series.p.length+'</bdi><bdi style="white-space:nowrap">פירסון r '+(t.r==null?"–":t.r.toFixed(2))+'</bdi><bdi style="white-space:nowrap">סטיית תקן (לוג) '+(Math.log(t.series.up[t.series.up.length-1]/t.series.mid[t.series.mid.length-1])/1.5).toFixed(3)+'</bdi><bdi style="white-space:nowrap">תשואה שנתית '+(t.slopes["252"]==null?"–":pct(t.slopes["252"]))+'</bdi></div>':'<div class="mut">אין גרף: הערוץ מחושב על נכס אחר.</div>'}
    <table>
-    <tr><td>${t.plain?"קו עליון (אזור יציאה)":"מכירת חצי (קו עליון)"}</td><td>${fmt(t.levels.upper,u)}</td></tr>
+    ${X?`<tr><td>המדד ${esc(X.ticker)}: מכירת חצי (קו עליון)</td><td>${fmt(X.levels.upper,iu)}</td></tr>
+    <tr><td>המדד: קו אמצעי</td><td>${fmt(X.levels.mid,iu)}</td></tr>
+    <tr><td>המדד: הוספה (קו תחתון)</td><td>${fmt(X.levels.lower,iu)}</td></tr>
+    <tr><td>בתעודה (הערכה לפי מינוף): עליון · אמצעי · תחתון</td><td><bdi>${fmt(t.levels.upper,u)} · ${fmt(t.levels.mid,u)} · ${fmt(t.levels.lower,u)}</bdi></td></tr>`:
+    `<tr><td>${t.plain?"קו עליון (אזור יציאה)":"מכירת חצי (קו עליון)"}</td><td>${fmt(t.levels.upper,u)}</td></tr>
     <tr><td>קו אמצעי</td><td>${fmt(t.levels.mid,u)}</td></tr>
-    <tr><td>${t.plain?"קו תחתון (אזור כניסה)":"הוספה (קו תחתון)"}</td><td>${fmt(t.levels.lower,u)}</td></tr>
+    <tr><td>${t.plain?"קו תחתון (אזור כניסה)":"הוספה (קו תחתון)"}</td><td>${fmt(t.levels.lower,u)}</td></tr>`}
     <tr><td>z (חלון שנה)</td><td>${z==null?"–":z.toFixed(2)}</td></tr>
     <tr><td>פירסון r (${esc(t.r_label)})</td><td>${t.r==null?"–":t.r.toFixed(2)}</td></tr>
     <tr><td>חוזק איתות קנייה / מכירה</td><td>${Math.round(t.s_buy)} / ${Math.round(t.s_sell)}</td></tr>
@@ -787,6 +792,7 @@ function drawOpen(){
     const d=data[cur]; if(!d) return;
     const pool=[...((d.dash&&d.dash.tickers)||[]),...Object.values((d.wd&&d.wd.items)||{}),...((d.op&&d.op.items)||[]),...((d.mk&&d.mk.indices)||[]),...((d.mk&&d.mk.indicators)||[])];
     const t=pool.find(x=>x.ticker===it.dataset.t), cv=it.querySelector("canvas");
+    if(t&&!t.series&&t.idx&&cv){ chart(cv,t.idx.series,t.idx.levels,(d.dash&&d.dash.unit==="usd")?"usd":"pts"); return; }
     if(t&&t.series&&cv) chart(cv,t.series,t.levels,it.closest("#mv")?"pts":it.closest("#wv")?((d.wd&&d.wd.unit)||(d.dash&&d.dash.unit)||"usd"):it.closest("#ov")?((d.op&&d.op.unit)||(d.dash&&d.dash.unit)||"usd"):(d.dash?d.dash.unit:"usd"));
   });
 }
