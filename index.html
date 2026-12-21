@@ -122,7 +122,7 @@ input{width:100%;font:inherit;padding:8px;border-radius:8px;border:1px solid var
 </form></dialog>
 <script>
 "use strict";
-const VER="v26";
+const VER="v27";
 const LS = {get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch(e){return d}},
             set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 const cfg = Object.assign({owner:"tamirati88-cloud",il:"StockIL",us:"stockyAlerts",token:"",akey:""}, LS.get("cfg",{}));
@@ -248,7 +248,18 @@ async function afterTrade(m, pf, text){
   }catch(e){ tmsg[m]=text+" (הפעלת העדכון נכשלה, הניתוח יתעדכן אחרי הסגירה)"; }
   render();
 }
+let fillOrderId=null;
+function fillFromOrder(id){
+  const m=cur, o=((data[m]&&data[m].od)||[]).find(x=>x.id===id); if(!o) return;
+  openTrade(); fillOrderId=id; setSide(o.side); const u=pfUnit(m);
+  $("#t_tk").value=o.ticker; $("#t_q").value=o.qty||""; $("#t_p").value=u==="agorot"?Math.round(o.price*1e6)/1e4:o.price;
+  $("#t_msg").textContent="מילוי פקודה: אם הכמות או המחיר בפועל שונים, עדכן אותם לפני הרישום. הפקודה תימחק מהרשימה אחרי הרישום.";
+}
+async function dismissOrder(id){
+  const m=cur; try{ const nl=await changeOrders(m,l=>l.map(o=>o.id===id?Object.assign({},o,{ack:"no"}):o)); data[m].od=nl; LS.set("d_"+m,data[m]); render(); }catch(e){ tmsg[m]=e.message; render(); }
+}
 function openTrade(){
+  fillOrderId=null;
   const m=cur, u=pfUnit(m), held=((data[m]&&data[m].dash&&data[m].dash.tickers)||[]).filter(t=>t.held);
   $("#t_list").innerHTML = held.map(t=>`<option value="${esc(t.ticker)}">${esc(t.name||"")}</option>`).join("");
   $("#t_pl").textContent = "מחיר ליחידה ב"+(u==="agorot"?"אגורות (כמו בבורסה)":u==="ils"?"שקלים":"דולרים");
@@ -272,7 +283,8 @@ $("#tfrm").onsubmit=async ev=>{
   if(!(pIn>0)) return msg.textContent="יש להזין מחיר";
   const price = u==="agorot"?pIn/100:pIn, tr={side:tside,ticker:t,qty:all?0:q,price,all,ckey:cashKey(m),date:dt,fee:num("#t_f"),logOnly:lo,entry:uu(num("#t_e")),entryDate:$("#t_ed").value||""};
   $("#t_ok").disabled=true; msg.textContent="שומר…";
-  try{ const pf=await saveTrade(m,tr,false); $("#tdlg").close(); await afterTrade(m,pf,(tside==="buy"?"🟢 קנייה נרשמה: ":"🔴 מכירה נרשמה: ")+t+(dt!==todayIso()?" ("+dt+")":"")+(lo?" (ביומן בלבד)":"")+"."); load(m,true).then(()=>{}); }
+  try{ const pf=await saveTrade(m,tr,false); $("#tdlg").close();
+    if(fillOrderId){ const oid=fillOrderId; fillOrderId=null; try{ const nl=await changeOrders(m,l=>l.filter(x=>x.id!==oid)); data[m].od=nl; LS.set("d_"+m,data[m]); }catch(e){} } await afterTrade(m,pf,(tside==="buy"?"🟢 קנייה נרשמה: ":"🔴 מכירה נרשמה: ")+t+(dt!==todayIso()?" ("+dt+")":"")+(lo?" (ביומן בלבד)":"")+"."); load(m,true).then(()=>{}); }
   catch(e){ msg.textContent=e.message; }
   $("#t_ok").disabled=false;
 };
@@ -356,10 +368,12 @@ function ordRow(o,u,d,compact){
   const pr=priceOf(d,o.ticker), dist=pr?o.price/pr.p-1:null;
   const crossed=pr&&trig(o,pr.p), near=dist!=null&&!crossed&&Math.abs(dist)<=0.02;
   const chip=crossed?'<span class="chip bad" style="white-space:normal">${(o.type||"limit")==="stop"?"הגיע למחיר הסטופ":"הגיע לפקודה"}. אם היא לא ${(o.type||"limit")==="stop"?"הופעלה":"בוצעה"}, ייתכן שהצד או הסוג הוזנו הפוך</span>':near?'<span class="chip warn">קרובה</span>':"";
+  const hitSt=d.stt&&d.stt.orders&&d.stt.orders[o.id], hit=!o.ack&&(crossed||hitSt);
+  const conf=`<div style="margin-top:8px;padding:8px;border:1px solid var(--line);border-radius:10px"><div style="margin-bottom:6px">⚡ המחיר פגש את הפקודה${hitSt&&hitSt.ts?" ("+esc(String(hitSt.ts).slice(0,10))+")":""}. האם היא בוצעה?</div><div class="row"><button class="on" data-ofill="${esc(o.id)}">✓ כן, רשום בתיק</button><button data-ono="${esc(o.id)}">✗ לא בוצעה</button></div></div>`;
   const cur=pr?`${fmt(pr.p,u)} <span class="mut">(${esc((pr.date||"").slice(5))})</span>`:"אין מחיר עדכני";
   return `<div class="ordr${compact?"":" card"}"><div class="top"><span class="nm">${compact?"":esc((pr&&pr.name)||o.ticker)+" "}<span class="chip ${o.side==="buy"?"ok":"bad"}">${o.side==="buy"?"קנייה":"מכירה"}</span> <span class="chip">${(o.type||"limit")==="stop"?"סטופ":"לימיט"}</span> ${chip}</span><span>${crossed?`<button data-oflip="${esc(o.id)}" style="width:auto;padding:2px 10px">הפוך ל${o.side==="buy"?"מכירה":"קנייה"}</button> <button data-otype="${esc(o.id)}" style="width:auto;padding:2px 10px">הפוך ל${(o.type||"limit")==="stop"?"לימיט":"סטופ"}</button> `:""}<button class="rm" data-odel="${esc(o.id)}" style="width:auto;padding:2px 10px">מחק</button></span></div>
    <div class="top mut"><span>פקודה ב-<bdi>${fmt(o.price,u)}</bdi>${o.qty?` · ${o.qty} יח׳`:""}</span><span>עכשיו ${cur}</span></div>
-   <div class="top"><span class="mut">מרחק מהפקודה</span><b class="${dist==null?"":dist>=0?"up":"dn"}"><bdi>${dist==null?"–":pct(dist)}</bdi></b></div></div>`;
+   <div class="top"><span class="mut">מרחק מהפקודה</span><b class="${dist==null?"":dist>=0?"up":"dn"}"><bdi>${dist==null?"–":pct(dist)}</bdi></b></div>${hit?conf:""}</div>`;
 }
 function ordHtml(m,t){
   const d=data[m]; if(!d) return ""; const u=ordUnit(m), os=(d.od||[]).filter(o=>o.ticker===t);
@@ -840,6 +854,8 @@ document.addEventListener("click",ev=>{
   const sb=ev.target.closest("[data-s]"); if(sb){sub=sb.dataset.s; LS.set("sub",sub); render(); return;}
   if(ev.target.closest("#w_add")){ addWatch(cur); return; }
   const wa=ev.target.closest("[data-wadd]"); if(wa){ watchFromScan(cur,wa.dataset.wadd,wa); return; }
+  const ofl_=ev.target.closest("[data-ofill]"); if(ofl_){ fillFromOrder(ofl_.dataset.ofill); return; }
+  const on_=ev.target.closest("[data-ono]"); if(on_){ dismissOrder(on_.dataset.ono); return; }
   if(ev.target.closest("#t_open")){ openTrade(); return; }
   if(ev.target.closest("#c_open")){ openCash(); return; }
   if(ev.target.closest("#c_undo")){ undoCash(cur); return; }
