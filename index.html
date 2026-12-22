@@ -122,7 +122,7 @@ input{width:100%;font:inherit;padding:8px;border-radius:8px;border:1px solid var
 </form></dialog>
 <script>
 "use strict";
-const VER="v28";
+const VER="v29";
 const LS = {get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch(e){return d}},
             set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 const cfg = Object.assign({owner:"tamirati88-cloud",il:"StockIL",us:"stockyAlerts",token:"",akey:""}, LS.get("cfg",{}));
@@ -263,7 +263,7 @@ function openTrade(){
   const m=cur, u=pfUnit(m), held=((data[m]&&data[m].dash&&data[m].dash.tickers)||[]).filter(t=>t.held);
   $("#t_list").innerHTML = held.map(t=>`<option value="${esc(t.ticker)}">${esc(t.name||"")}</option>`).join("");
   $("#t_pl").textContent = "מחיר ליחידה ב"+(u==="agorot"?"אגורות (כמו בבורסה)":u==="ils"?"שקלים":"דולרים");
-  ["t_tk","t_q","t_p","t_f","t_e","t_ed"].forEach(i=>$("#"+i).value=""); $("#t_d").value=todayIso(); $("#t_d").max=todayIso(); $("#t_lo").checked=false; $("#t_fl").textContent="עמלה ב"+(u==="usd"?"דולרים":"שקלים")+" (לא חובה)"; $("#t_epl").textContent="מחיר כניסה ב"+(u==="agorot"?"אגורות":u==="ils"?"שקלים":"דולרים")+" (לא חובה)"; $("#t_all").checked=false; $("#t_q").disabled=false; $("#t_msg").textContent=""; setSide("buy"); $("#tdlg").showModal();
+  ["t_tk","t_q","t_p","t_f","t_e","t_ed"].forEach(i=>$("#"+i).value=""); $("#t_d").value=todayIso(); $("#t_d").max=todayIso(); $("#t_lo").checked=false; $("#t_fl").textContent="עמלה ב"+(u==="usd"?"דולרים":"שקלים")+" (לא חובה)"; $("#t_epl").textContent="מחיר כניסה ב"+(u==="agorot"?"אגורות":u==="ils"?"שקלים":"דולרים")+" (לא חובה)"; $("#t_all").checked=false; $("#t_q").disabled=false; $("#t_msg").textContent=""; setSide(null); $("#tdlg").showModal();
 }
 const todayIso=()=>{ const d=new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); };
 function setSide(x){ tside=x; $("#t_buy").classList.toggle("on",x==="buy"); $("#t_sell").classList.toggle("on",x==="sell"); syncT(); }
@@ -275,6 +275,7 @@ $("#t_all").onchange=()=>{ $("#t_q").disabled=$("#t_all").checked; };
 $("#tfrm").onsubmit=async ev=>{
   ev.preventDefault(); const m=cur, u=pfUnit(m), msg=$("#t_msg");
   const lo=$("#t_lo").checked, dt=$("#t_d").value||todayIso(), t=normT($("#t_tk").value,m), all=tside==="sell"&&!lo&&$("#t_all").checked;
+  if(!tside) return msg.textContent="בחר קודם: קניתי או מכרתי";
   if(dt>todayIso()) return msg.textContent="התאריך בעתיד";
   const num=id=>{ const x=parseFloat(($(id).value||"").replace(/,/g,"")); return x>0?x:0; }, uu=x=>u==="agorot"?x/100:x;
   const q=parseFloat($("#t_q").value.replace(",",".")), pIn=parseFloat($("#t_p").value.replace(",","."));
@@ -837,7 +838,7 @@ function render(){
   const tl=(Array.isArray(d.tl)?d.tl:[]).slice(-5).reverse(), pm=x=>u==="agorot"?x*100:x;
   const tbar=`<div class="card"><div class="row"><button class="on" id="t_open">➕ רישום עסקה</button>${tl.length?'<button id="t_undo">↩ ביטול אחרונה</button>':""}</div>`+
     (tmsg[cur]?`<div class="mut" style="margin-top:8px">${esc(tmsg[cur])}</div>`:"")+
-    (tl.length?`<div class="mut" style="margin-top:10px">עסקאות אחרונות</div>`+tl.map(e=>`<div class="top mut"><span>${e.side==="buy"?"🟢 קנייה":"🔴 מכירה"} ${esc(e.ticker)} · ${e.qty}</span><span><bdi>${fmt(pm(e.price),u)}</bdi> · ${esc((e.date||e.ts||"").slice(5,10))}</span></div>`).join(""):"")+`</div>`;
+    (tl.length?`<div class="mut" style="margin-top:10px">עסקאות אחרונות</div>`+tl.map(e=>`<div class="top mut"><span>${e.side==="buy"?"🟢 קנייה":"🔴 מכירה"} ${esc(e.ticker)} · ${e.qty}</span><span><bdi>${fmt(e.price,u)}</bdi> · ${esc((e.date||e.ts||"").slice(5,10))}</span></div>`).join(""):"")+`</div>`;
   const tbar2=tbar+cashCard(cur,d);
   const um=u==="agorot"?"ils":u, held=T.filter(t=>t.held), val=held.reduce((s,t)=>s+t.held.qty*t.price,0), cost=held.reduce((s,t)=>s+t.held.qty*t.held.avg,0);
   const cl=Array.isArray(d.cl)?d.cl:[], hasCash=d.cash!=null&&(d.cash!==0||cl.length), eq=val+(d.cash||0), dep=cl.reduce((a,e)=>a+(e.type==="withdraw"?-1:1)*((cur==="us"?e.usd:e.ils)||0),0), tp=eq-dep;
