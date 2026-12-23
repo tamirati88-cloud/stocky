@@ -122,7 +122,7 @@ input{width:100%;font:inherit;padding:8px;border-radius:8px;border:1px solid var
 </form></dialog>
 <script>
 "use strict";
-const VER="v29";
+const VER="v30";
 const LS = {get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch(e){return d}},
             set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 const cfg = Object.assign({owner:"tamirati88-cloud",il:"StockIL",us:"stockyAlerts",token:"",akey:""}, LS.get("cfg",{}));
@@ -170,6 +170,9 @@ async function dispatchWatch(m){
 }
 const tmsg = {}; let tside = "buy";
 const pfUnit = m => (data[m]&&data[m].dash&&data[m].dash.unit)||(m==="il"?"agorot":"usd");
+let lastErr="";
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function errText(r){ try{ const j=await r.clone().json(); return r.status+": "+String(j.message||"").slice(0,120); }catch(e){ return String(r.status); } }
 async function readJson(m, file, dflt){
   const r = await api(cfg[m],"contents/"+file);
   if(r.status===404) return {sha:null,obj:dflt};
@@ -202,39 +205,40 @@ function applyTrade(pf, log, tr){
   return "";
 }
 async function saveLogOnly(m, tr){
-  for(let i=0;i<3;i++){
+  for(let i=0;i<5;i++){
     const L = await readJson(m,"trades_log.json",[]), log = Array.isArray(L.obj)?L.obj:[];
     const e = {ts:new Date().toISOString().slice(0,19), date:tr.date, side:tr.side, ticker:tr.ticker, qty:tr.qty, price:tr.price, realized:0, prev:null, log_only:true};
     if(tr.fee>0) e.fee=tr.fee;
     if(tr.side==="sell"){ if(tr.entry>0){ e.entry_price=tr.entry; e.est=false; e.realized=Math.round(tr.qty*(tr.price-tr.entry)*100)/100; } else e.entry_unknown=true; if(tr.entryDate) e.entry_date=tr.entryDate; }
     log.push(e);
     const r = await putJson(m,"trades_log.json",log,L.sha,`${tr.side} ${tr.ticker} (dashboard, log only)`);
-    if(r.status===409||r.status===422) continue;
+    if(r.status===409||r.status===422){ lastErr=await errText(r); await sleep(700*(i+1)); continue; }
     if(!r.ok) throw new Error(permMsg(r));
     return null;
   }
-  throw new Error("היומן השתנה במקביל. נסה שוב");
+  throw new Error("היומן השתנה במקביל. נסה שוב"+(lastErr?" ("+lastErr+")":""));
 }
 async function saveTrade(m, tr, undo){
   if(tr&&tr.logOnly) return saveLogOnly(m,tr);
-  for(let i=0;i<3;i++){
+  for(let i=0;i<5;i++){
     const P = await readJson(m,"portfolio.json",{positions:[]}), L = await readJson(m,"trades_log.json",[]);
     const pf = P.obj, log = Array.isArray(L.obj)?L.obj:[];
     if(undo){
       if(!log.length) throw new Error("אין עסקאות לביטול");
       const e = log.pop();
-      if(e.log_only){ const r0 = await putJson(m,"trades_log.json",log,L.sha,"undo log-only trade (dashboard)"); if(r0.status===409||r0.status===422) continue; if(!r0.ok) throw new Error(permMsg(r0)); return null; }
+      if(e.log_only){ const r0 = await putJson(m,"trades_log.json",log,L.sha,"undo log-only trade (dashboard)"); if(r0.status===409||r0.status===422){ lastErr=await errText(r0); await sleep(700*(i+1)); continue; } if(!r0.ok) throw new Error(permMsg(r0)); return null; }
       pf.positions = (pf.positions||[]).filter(p=>p.ticker!==e.ticker); if(e.prev) pf.positions.push(e.prev);
       if(e.cash_adj){ const k=cashKey(m), g=e.qty*e.price, f=e.fee||0; pf[k]=Math.round(((pf[k]||0)+(e.side==="buy"?g+f:-(g-f)))*100)/100; }
     } else applyTrade(pf, log, tr);
     const r = await putJson(m,"portfolio.json",pf,P.sha,undo?"undo last trade (dashboard)":`${tr.side} ${tr.ticker} (dashboard)`);
-    if(r.status===409||r.status===422) continue;
+    if(r.status===409||r.status===422){ lastErr=await errText(r); await sleep(700*(i+1)); continue; }
     if(!r.ok) throw new Error(permMsg(r));
-    const r2 = await putJson(m,"trades_log.json",log,L.sha,"trades log (dashboard)");
-    if(!r2.ok && r2.status!==409 && r2.status!==422) throw new Error("התיק עודכן אבל יומן העסקאות לא נשמר ("+permMsg(r2)+")");
+    let r2 = await putJson(m,"trades_log.json",log,L.sha,"trades log (dashboard)"), tries=0;
+    while((r2.status===409||r2.status===422)&&tries++<4){ await sleep(700*tries); const L2=await readJson(m,"trades_log.json",[]), lg=Array.isArray(L2.obj)?L2.obj:[]; if(undo) lg.pop(); else lg.push(log[log.length-1]); r2=await putJson(m,"trades_log.json",lg,L2.sha,"trades log (dashboard)"); }
+    if(!r2.ok) throw new Error("התיק עודכן אבל יומן העסקאות לא נשמר ("+await errText(r2)+")");
     return pf;
   }
-  throw new Error("התיק השתנה במקביל. נסה שוב");
+  throw new Error("התיק השתנה במקביל. נסה שוב"+(lastErr?" ("+lastErr+")":""));
 }
 function patchHeld(m, pf){
   const d=data[m]; if(d&&pf[cashKey(m)]!=null) d.cash=pf[cashKey(m)]; if(!d||!d.dash) return; const pos={}; (pf.positions||[]).forEach(p=>pos[p.ticker]=p);
@@ -305,21 +309,21 @@ function cashNums(){ const g=id=>{ const x=parseFloat(($(id).value||"").replace(
   else h="מספיק למלא שניים מתוך שלושה, השלישי יחושב."; $("#c_hint").textContent=h; }));
 async function saveCash(m, e, undo){
   const key=cashKey(m);
-  for(let i=0;i<3;i++){
+  for(let i=0;i<5;i++){
     const P=await readJson(m,"portfolio.json",{positions:[]}), C=await readJson(m,"cash_log.json",[]), pf=P.obj, log=Array.isArray(C.obj)?C.obj:[];
     if(undo){ if(!log.length) throw new Error("אין תנועות לביטול"); e=log.pop(); }
     else log.push(e);
     const amt = m==="us"?e.usd:e.ils, delta = (e.type==="withdraw"?-1:1)*amt*(undo?-1:1);
     pf[key] = Math.round(((pf[key]||0)+delta)*100)/100;
     const r=await putJson(m,"portfolio.json",pf,P.sha,(undo?"undo cash move":e.type+" cash")+" (dashboard)");
-    if(r.status===409||r.status===422) continue;
+    if(r.status===409||r.status===422){ lastErr=await errText(r); await sleep(700*(i+1)); continue; }
     if(!r.ok) throw new Error(permMsg(r));
     const r2=await putJson(m,"cash_log.json",log,C.sha,"cash log (dashboard)");
     if(!r2.ok && r2.status!==409 && r2.status!==422) throw new Error("היתרה עודכנה אבל יומן ההפקדות לא נשמר ("+permMsg(r2)+")");
     const d=data[m]; if(d){ d.cl=log; d.cash=pf[key]; LS.set("d_"+m,d); }
     return pf[key];
   }
-  throw new Error("התיק השתנה במקביל. נסה שוב");
+  throw new Error("התיק השתנה במקביל. נסה שוב"+(lastErr?" ("+lastErr+")":""));
 }
 $("#cfrm").onsubmit=async ev=>{
   ev.preventDefault(); const m=cur, us=m==="us", msg=$("#c_msg"), dt=$("#c_d").value||todayIso(); let {u,r,i}=cashNums();
@@ -396,7 +400,7 @@ function openOrder(t){
 function setOSide(x){ oside=x; $("#o_buy").classList.toggle("on",x==="buy"); $("#o_sell").classList.toggle("on",x==="sell"); setOType(otype); }
 function setOType(x){ otype=x; $("#o_lim").classList.toggle("on",x==="limit"); $("#o_stp").classList.toggle("on",x==="stop"); $("#o_hint").textContent=TYPE_HINT[oside+"|"+x]||""; }
 async function changeOrders(m, fn){
-  for(let i=0;i<3;i++){
+  for(let i=0;i<5;i++){
     const R=await readJson(m,"orders.json",[]), list=Array.isArray(R.obj)?R.obj:[], nl=fn(list);
     const r=await putJson(m,"orders.json",nl,R.sha,"orders (dashboard)");
     if(r.ok) return nl;
@@ -795,18 +799,18 @@ $("#hfrm").onsubmit=async ev=>{
   if(!(p>0)){ msg.textContent="הזן מחיר כניסה"; return; } if(u0==="agorot") p=p/100;
   $("#h_ok").disabled=true; msg.textContent="שומר…";
   try{
-    for(let i=0;i<3;i++){
+    for(let i=0;i<5;i++){
       const L=await readJson(cur,"trades_log.json",[]), log=Array.isArray(L.obj)?L.obj:[]; let n=0;
       (Array.isArray(c.log_idx)?c.log_idx:[c.log_idx]).forEach(ix=>{ const e=log[ix]; if(!e||e.side!=="sell") return; n++;
         e.prev=Object.assign({},e.prev||{},{ticker:e.ticker,qty:e.qty,avg:Math.round(p*1e4)/1e4}); e.est=false; delete e.entry_unknown; if(dt) e.entry_date=dt; e.entry_price=p;
         e.realized=Math.round((e.qty*(e.price-p)-(e.fee||0))*100)/100; });
       if(!n) throw new Error("העסקה לא נמצאה ביומן");
       const r=await putJson(cur,"trades_log.json",log,L.sha,"fix entry price (dashboard)");
-      if(r.status===409||r.status===422) continue; if(!r.ok) throw new Error(permMsg(r));
+      if(r.status===409||r.status===422){ lastErr=await errText(r); await sleep(700*(i+1)); continue; } if(!r.ok) throw new Error(permMsg(r));
       try{ await api(cfg[cur],"actions/workflows/trade-review.yml/dispatches",{method:"POST",body:JSON.stringify({ref:"main"})}); }catch(e){}
       const d=data[cur]; d.tl=log; LS.set("d_"+cur,d); tmsg[cur]="מחיר הכניסה נשמר. הניתוח מתעדכן, בערך דקה."; $("#hdlg").close(); render(); return;
     }
-    throw new Error("היומן השתנה במקביל. נסה שוב");
+    throw new Error("היומן השתנה במקביל. נסה שוב"+(lastErr?" ("+lastErr+")":""));
   }catch(e){ msg.textContent=e.message; } finally { $("#h_ok").disabled=false; }
 };
 function drawOpen(){
